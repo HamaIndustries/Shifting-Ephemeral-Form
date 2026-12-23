@@ -17,6 +17,9 @@ local updateRate = 2
 --- @type boolean
 local isMimic = false
 
+--- @type Vector3
+local signalColor = vec(1, 1, 1)
+
 --- bonus:
 --- =====> TLDR: use setReceptionCallback("default") in your init script for a cute effect.
 --- 
@@ -116,6 +119,32 @@ function events.entity_init()
     avatar:store("has_no_soul", isMimic)
 end
 
+function events.world_tick()
+    if host:isHost() then
+        for uuid, vars in pairs(world.avatarVars()) do
+            ---@type string
+            local message = vars["far_message"]
+            if message then
+                local send = true
+                if #message > 1 and message:sub(1,1) == "!" then
+                    message = message:sub(2)
+                    send = true
+                end
+                for name, other in pairs(world:getPlayers()) do
+                    if other:getUUID() == uuid and other:isLoaded() then
+                        send = true
+                    end
+                end
+                if send then
+                    host:setActionbar(message, false)
+                    printJson(toJson({text = message, color = "#881111"}))
+                    sounds:playSound("nomansland:item.ritual_pick.glint", player:getPos(), 0.3, 0.2)
+                end
+            end
+        end
+    end
+end
+
 function events.tick()
     if math.floor(world.getTime()) % updateRate == 0 then
         avatar:store("semaphore_point", receiver())
@@ -133,7 +162,6 @@ function events.tick()
     for i, event in pairs(timedEvents) do
         event.time = event.time - 1
         if event.time <= 0 then
-            -- logTable(player:getVariable())
             event.callback()
             timedEvents[i] = nil
         end
@@ -141,7 +169,50 @@ function events.tick()
 end
 
 local function fire(pos, time)
-    particles:newParticle("minecraft:vibration{destination:{type:'block', pos:[" .. pos.x .. "," .. pos.y .. "," .. pos.z .. "]},arrival_in_ticks:" .. time .."}", sender())
+    particles:newParticle("wayfarer:signal_wave{destination:{type:'block', pos:[" .. pos.x .. "," .. pos.y .. "," .. pos.z .. "]},arrival_in_ticks:" .. time ..", "..
+    "color: ["..signalColor.x..","..signalColor.y..","..signalColor.z.."]"
+    .."}", sender())
+end
+
+-- function takes ref and optionally entity and whether its a mimic
+---comment
+---@param func fun(ref: Vector3, other: Player, otherIsMimic: boolean): boolean      Function to apply to all valid receivers.
+---@param mimicsOnly boolean                                                         Whether to filter for mimics exclusively.
+local function applyReceivers(func, mimicsOnly)
+    if not player:isLoaded() then return end
+    --- @type Vector3
+    local origin  = sender()
+    if origin == nil then return end
+    for name, other in pairs(world:getPlayers()) do
+        if other:isLoaded() and other:hasAvatar() and name ~= player:getName() then
+            local ref = other:getVariable("semaphore_point")
+            if ref ~= nil and (not mimicsOnly or other:getVariable("has_no_soul")) then
+                func(ref, other, other:getVariable("has_no_soul"))
+            end
+        end
+    end
+end
+
+--- @param origin Vector3
+local function semaphoreInternal(origin)
+    ---@param ref Vector3
+    ---@param other Player
+    return function(ref, other)
+        local time = math.floor((ref - origin):length() /40 * 20) -- done for trying slight adjustments don't @ me
+        fire(ref, time)
+        timeout(time, function() 
+            -- fire callback at the given time. doesn't play nice if they're too close together.
+            -- will fix if its an issue
+            local key = RECEPTION_KEY.."_"..other:getName()
+            local ix = player:getVariable(key)
+            if ix == nil then
+                ix = 1
+            else
+                ix = ix + 1
+            end
+            avatar:store(key, ix)
+        end)
+    end
 end
 
 --- Sends a signal to all receivers.
@@ -151,27 +222,7 @@ local function semaphore(mimicsOnly)
     --- @type Vector3
     local origin  = sender()
     if origin == nil then return end
-    for name, other in pairs(world:getPlayers()) do
-        if other:isLoaded() and other:hasAvatar() and name ~= player:getName() then
-            local ref = other:getVariable("semaphore_point")
-            if ref ~= nil and (not mimicsOnly or other:getVariable("has_no_soul")) then
-                local time = math.floor((ref - origin):length() /20 * 20)
-                fire(ref, time)
-                timeout(time, function() 
-                    -- fire callback at the given time. doesn't play nice if they're too close together.
-                    -- will fix if its an issue
-                    local key = RECEPTION_KEY.."_"..name
-                    local ix = player:getVariable(key)
-                    if ix == nil then
-                        ix = 1
-                    else
-                        ix = ix + 1
-                    end
-                    avatar:store(key, ix)
-                end)
-            end
-        end
-    end
+    applyReceivers(semaphoreInternal(origin), mimicsOnly)
 end
 
 local function defaultReceptionCallback(other) 
@@ -194,5 +245,6 @@ return {
     setSender = setSender,
     semaphore = semaphore,
     setReceptionCallback = setReceptionCallback,
-    getReceiverPos = receiver
+    getReceiverPos = receiver,
+    applyReceivers = applyReceivers
 }
