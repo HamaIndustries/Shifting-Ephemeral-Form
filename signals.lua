@@ -120,7 +120,7 @@ function events.entity_init()
 end
 
 function events.world_tick()
-    if host:isHost() then
+    if host:isHost() and isMimic then
         for uuid, vars in pairs(world.avatarVars()) do
             ---@type string
             local message = vars["far_message"]
